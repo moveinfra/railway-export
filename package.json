@@ -21,7 +21,7 @@
   "type": "module",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "paas-export-core": "github:moveinfra/paas-export-core#v0.1.0",
+    "paas-export-core": "github:moveinfra/paas-export-core#v0.1.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
