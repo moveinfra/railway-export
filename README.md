@@ -10,7 +10,7 @@ It also runs as an MCP server, so Claude or another agent can read a Railway pro
 
 **Read-only.** It only sends GraphQL queries. Nothing on Railway is created, changed, redeployed or deleted.
 
-**Secrets stay hidden by default.** Variable names and Railway references are kept. Plain settings are shown when the value has a shape no credential has (a port number, `true`, `production`, a file path) and the name doesn't sound secret. Everything else becomes `••••` and ends up as an empty entry in `.env.example`. Use `--show-values` in the CLI if you want them in the files. The MCP server never returns values.
+**Secrets stay hidden by default.** Variable names and Railway references are kept. Plain settings are shown when the value has a shape no credential has (a port number, `true`, `production`, a file path) and the name doesn't sound secret. Everything else becomes `••••` and ends up as an empty entry in `.env.example`. Use `--show-values` in the CLI if you want them in the files. The MCP server has no such option, so hidden values never reach the agent.
 
 Built by [MoveInfra](https://moveinfra.eu), where we move companies off US clouds to EU ones. Not affiliated with Railway.
 
