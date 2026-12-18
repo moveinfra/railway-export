@@ -1,0 +1,44 @@
+{
+  "name": "railway-export",
+  "version": "0.1.0",
+  "description": "Read-only export of a Railway project: readable inventory of services, databases, volumes, domains and variables, plus a docker-compose draft for moving it to another host. CLI and MCP server.",
+  "scripts": {
+    "test": "node test/validate-queries.mjs && node test/run.mjs && node test/mcp-smoke.mjs"
+  },
+  "keywords": [
+    "railway",
+    "migration",
+    "docker-compose",
+    "inventory",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "paas",
+    "eu-cloud"
+  ],
+  "author": "MoveInfra (https://moveinfra.eu)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "graphql": "^17.1.0"
+  },
+  "bin": {
+    "railway-export": "cli.mjs",
+    "railway-export-mcp": "mcp.mjs"
+  },
+  "files": [
+    "lib.mjs",
+    "cli.mjs",
+    "mcp.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}
