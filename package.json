@@ -1,6 +1,6 @@
 {
   "name": "railway-export",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read-only export of a Railway project: readable inventory of services, databases, volumes, domains and variables, plus a docker-compose draft for moving it to another host. CLI and MCP server.",
   "scripts": {
     "test": "node test/validate-queries.mjs && node test/run.mjs && node test/mcp-smoke.mjs"
@@ -21,7 +21,7 @@
   "type": "module",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "yaml": "^2.9.1",
+    "paas-export-core": "github:moveinfra/paas-export-core#v0.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

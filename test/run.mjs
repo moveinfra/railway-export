@@ -36,6 +36,24 @@ try {
   assert.match(readFileSync(out + '.env.example', 'utf8'), /STRIPE_SECRET_KEY=/);
   await run('export', 'p1', '--out', out + 'withvalues', '--show-values');
   assert.ok(readFileSync(out + 'withvalues/inventory.json', 'utf8').includes('FAKE0stripe0key'), '--show-values should include values');
+  // Terraform: no secret in it, import blocks present, and the provider accepts it
+  const tfDir = out + 'terraform/';
+  const tf = ['versions.tf', 'main.tf', 'imports.tf', 'variables.tf'].map((f) => readFileSync(tfDir + f, 'utf8')).join('\n');
+  for (const secret of ['FAKE0stripe0key', 'hunter2']) assert.ok(!tf.includes(secret), `${secret} leaked into terraform`);
+  assert.match(tf, /resource "railway_service" "postgres"/);
+  assert.match(tf, /source_image\s+= "ghcr.io\/railwayapp-templates\/postgres-ssl:16"/);
+  assert.match(tf, /cron_schedule\s+= "0 3 \* \* \*"/);
+  assert.match(tf, /value\s+= "\$\$\{\{Postgres.DATABASE_URL\}\}"/);
+  assert.match(tf, /to = railway_service.web/);
+  assert.match(tf, /var\.web_stripe_secret_key/);
+  let tfBin = true;
+  try { await promisify(execFile)('terraform', ['version']); } catch { tfBin = false; }
+  if (tfBin && !process.env.SKIP_TF_VALIDATE) {
+    await promisify(execFile)('terraform', ['init', '-backend=false', '-input=false'], { cwd: tfDir });
+    const v = await promisify(execFile)('terraform', ['validate', '-json'], { cwd: tfDir });
+    assert.equal(JSON.parse(v.stdout).valid, true, v.stdout);
+    console.log('terraform validate: ok');
+  }
   console.log('all checks passed');
 } finally {
   srv.close();

@@ -7,6 +7,7 @@ Read a [Railway](https://railway.com) project and write down what is in it, in a
 - `inventory.md`: every service, what it is (app from Git, Postgres, Redis, cron job...), where its code comes from, build and start commands, public addresses, custom domains that need a DNS change, volumes with used size, buckets, and variable names
 - `inventory.json`: the same data, for scripts
 - `docker-compose.yml` and `.env.example`: a draft that runs the same environment somewhere else, with Railway references (`${{Postgres.DATABASE_URL}}`) turned into service hostnames and env vars
+- `terraform/`: the project as Terraform for the [Railway provider](https://registry.terraform.io/providers/terraform-community-providers/railway/latest), with `import` blocks, so `terraform plan` shows whether the export matches what runs. Secrets become sensitive variables
 
 It also runs as an MCP server, so Claude or another agent can read a Railway project and plan the move with you.
 
@@ -15,6 +16,8 @@ It also runs as an MCP server, so Claude or another agent can read a Railway pro
 **Secrets stay hidden by default.** Variable names and Railway references are kept. Plain settings are shown when the value has a shape no credential has (a port number, `true`, `production`, a file path) and the name doesn't sound secret. Everything else becomes `••••` and ends up as an empty entry in `.env.example`. Use `--show-values` in the CLI if you want them in the files. The MCP server has no such option, so hidden values never reach the agent.
 
 Built by [MoveInfra](https://moveinfra.eu), where we move companies off US clouds to EU ones. Not affiliated with Railway.
+
+One of a family of exporters with the same output format ([moveinfra.inventory/v1](https://github.com/moveinfra/paas-export-core/blob/main/FORMAT.md)): Railway, Heroku, Render, Fly.io, DigitalOcean App Platform, Supabase, Vercel, Netlify. See [paas-export-core](https://github.com/moveinfra/paas-export-core).
 
 ## Use
 
@@ -64,6 +67,7 @@ Claude Desktop, Cursor and other clients:
 | `railway_projects` | Projects the token can see |
 | `railway_inventory` | One project as Markdown or JSON |
 | `railway_compose` | docker-compose draft and `.env.example` for one environment |
+| `railway_terraform` | The project as Terraform with import blocks |
 
 ## What the compose draft does and doesn't do
 

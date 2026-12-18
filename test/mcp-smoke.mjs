@@ -10,7 +10,8 @@ send({ method: 'notifications/initialized' });
 send({ id: 2, method: 'tools/list' });
 send({ id: 3, method: 'tools/call', params: { name: 'railway_inventory', arguments: { projectId: 'p1' } } });
 send({ id: 4, method: 'tools/call', params: { name: 'railway_compose', arguments: { projectId: 'p1' } } });
-await new Promise((r) => setTimeout(r, 3000));
+send({ id: 5, method: 'tools/call', params: { name: 'railway_terraform', arguments: { projectId: 'p1' } } });
+await new Promise((r) => setTimeout(r, 4000));
 console.log('tools:', got[2].result.tools.map((t) => t.name).join(', '));
-for (const id of [3, 4]) { const t = got[id].result.content[0].text; console.log(id, got[id].result.isError ? 'ERROR ' + t : `ok ${t.length} chars, leaks secret: ${/FAKE0stripe0key|hunter2/.test(t)}`); }
+for (const id of [3, 4, 5]) { const t = got[id].result.content[0].text; console.log(id, got[id].result.isError ? 'ERROR ' + t : `ok ${t.length} chars, leaks secret: ${/FAKE0stripe0key|hunter2/.test(t)}`); }
 p.kill(); srv.close();

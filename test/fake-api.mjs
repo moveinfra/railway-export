@@ -4,7 +4,7 @@ const E = (arr) => ({ edges: arr.map((node) => ({ node })) });
 const inst = (o) => ({ region: 'europe-west4-drams3a', numReplicas: 1, cronSchedule: null, sleepApplication: false, builder: 'RAILPACK', buildCommand: null, startCommand: null, preDeployCommand: null, rootDirectory: null, dockerfilePath: null, railwayConfigFile: null, healthcheckPath: null, healthcheckTimeout: null, restartPolicyType: 'ON_FAILURE', restartPolicyMaxRetries: 10, latestDeployment: { status: 'SUCCESS', createdAt: '2026-12-10T10:00:00Z' }, domains: { serviceDomains: [], customDomains: [] }, source: null, ...o });
 const project = {
   id: 'p1', name: 'Shop Backend', description: 'API and workers', createdAt: '2025-03-01T00:00:00Z', updatedAt: '2026-12-10T00:00:00Z', workspace: { name: 'Acme' },
-  services: E([{ id: 's-web', name: 'web', icon: null, templateServiceId: null }, { id: 's-pg', name: 'Postgres', icon: null, templateServiceId: 't1' }, { id: 's-redis', name: 'Redis', icon: null, templateServiceId: 't2' }, { id: 's-cron', name: 'nightly-report', icon: null, templateServiceId: null }]),
+  services: E([{ id: 's-web', name: 'web', icon: null, templateServiceId: null, repoTriggers: E([{ branch: 'main', environmentId: 'e-prod' }]) }, { id: 's-pg', name: 'Postgres', icon: null, templateServiceId: 't1' }, { id: 's-redis', name: 'Redis', icon: null, templateServiceId: 't2' }, { id: 's-cron', name: 'nightly-report', icon: null, templateServiceId: null, repoTriggers: E([{ branch: 'release', environmentId: 'e-prod' }]) }]),
   buckets: E([{ id: 'b1', name: 'uploads' }]),
   environments: E([
     { id: 'e-prod', name: 'production', isEphemeral: false,

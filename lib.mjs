@@ -4,7 +4,9 @@
 
 import { readFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import YAML from 'yaml';
+import { classify, maskVars, ref, secret, tfName, HIDDEN } from 'paas-export-core';
+import { createRequire } from 'node:module';
+const VERSION = createRequire(import.meta.url)('./package.json').version;
 
 export const API = process.env.RAILWAY_API_URL || 'https://backboard.railway.com/graphql/v2';
 
@@ -44,9 +46,9 @@ export const Q_PROJECT_TOKEN = `query { projectToken { projectId environmentId p
 
 export const Q_PROJECT = `query project($id: String!) {
   project(id: $id) {
-    id name description createdAt updatedAt
+    id name description createdAt updatedAt baseEnvironmentId
     workspace { name }
-    services { edges { node { id name icon templateServiceId } } }
+    services { edges { node { id name icon templateServiceId repoTriggers { edges { node { branch environmentId } } } } } }
     buckets { edges { node { id name } } }
     environments { edges { node {
       id name isEphemeral
@@ -69,7 +71,7 @@ export const Q_VARIABLES = `query vars($projectId: String!, $environmentId: Stri
 // Newer Railway projects keep region and replica counts only in the environment config.
 export const Q_ENV_CONFIG = `query envConfig($id: String!) { environment(id: $id) { config } }`;
 export const Q_TCP = `query tcp($environmentId: String!, $serviceId: String!) {
-  tcpProxies(environmentId: $environmentId, serviceId: $serviceId) { domain proxyPort applicationPort }
+  tcpProxies(environmentId: $environmentId, serviceId: $serviceId) { id domain proxyPort applicationPort }
 }`;
 export const Q_BUCKET = `query bucket($bucketId: String!, $environmentId: String!) {
   bucketInstanceDetails(bucketId: $bucketId, environmentId: $environmentId) { objectCount sizeBytes }
@@ -87,62 +89,7 @@ export async function listProjects() {
   return me.workspaces.flatMap((w) => edges(w.projects).map((p) => ({ workspace: w.name, ...p })));
 }
 
-// Known database and storage images on Railway, mapped to the plain upstream image.
-const KINDS = [
-  { re: /postgres|postgis|timescale|pgvector/i, kind: 'postgres', image: 'postgres', port: 5432, data: '/var/lib/postgresql/data' },
-  { re: /mysql/i, kind: 'mysql', image: 'mysql', port: 3306, data: '/var/lib/mysql' },
-  { re: /mariadb/i, kind: 'mariadb', image: 'mariadb', port: 3306, data: '/var/lib/mysql' },
-  { re: /redis|valkey/i, kind: 'redis', image: 'redis', port: 6379, data: '/data' },
-  { re: /mongo/i, kind: 'mongodb', image: 'mongo', port: 27017, data: '/data/db' },
-  { re: /minio/i, kind: 'minio', image: 'minio/minio', port: 9000, data: '/data' },
-  { re: /clickhouse/i, kind: 'clickhouse', image: 'clickhouse/clickhouse-server', port: 8123, data: '/var/lib/clickhouse' },
-];
-export function classify(inst) {
-  const img = inst.source?.image || '';
-  const k = img && KINDS.find((x) => x.re.test(img));
-  if (k) {
-    const tag = (img.split(':')[1] || '').match(/^\d+(\.\d+)*/)?.[0];
-    return { ...k, image: tag ? `${k.image}:${tag}` : k.image };
-  }
-  if (inst.cronSchedule) return { kind: 'cron' };
-  if (inst.source?.repo) return { kind: 'app-from-repo' };
-  if (img) return { kind: 'app-from-image' };
-  return { kind: 'app-local-upload' };
-}
-
-// A value is safe to show when it is built from Railway references plus short connective text,
-// e.g. postgresql://${{PGUSER}}:${{PGPASSWORD}}@${{RAILWAY_PRIVATE_DOMAIN}}:5432/${{PGDATABASE}}.
-// Any literal run of 12+ letters/digits (a key, password, token) keeps the value hidden.
-function refSafe(v) {
-  if (typeof v !== 'string' || !v.includes('${{')) return false;
-  const literal = v.replace(/\$\{\{[^}]*\}\}/g, ' ');
-  return !/[A-Za-z0-9_\-+/=]{12,}/.test(literal);
-}
-
-// Plain settings are shown so the inventory is useful (PORT=80, NODE_ENV=production, PGDATA=/var/lib/...).
-// Allowlist, not blocklist: a value is shown only when it has a shape no credential has, and the name
-// does not sound secret. Everything else, including short words that could be a password, stays hidden.
-const SECRET_NAME = /PASS|PWD|\bPW|PIN|SECRET|TOKEN|KEY|PRIVATE|CREDENTIAL|AUTH|SALT|SIGNING|COOKIE|SESSION|DSN|CERT|PEM/i;
-const PLAIN_VALUE = [
-  /^\d{1,6}$/,                                                     // ports, counts, sizes
-  /^(true|false|yes|no|on|off|enabled|disabled|0|1)$/i,
-  /^(production|prod|development|dev|staging|stage|test|testing|preview|local|debug|info|warn|warning|error|trace|fatal|silent|verbose)$/i,
-  /^\/[\w./-]{0,120}$/,                                            // absolute paths
-  /^[\d.]+(ms|s|m|h|d|mb|gb|kb|k|M|G)?$/,                          // durations, sizes, versions
-];
-function plainSafe(k, v) {
-  return typeof v === 'string' && !SECRET_NAME.test(k) && PLAIN_VALUE.some((re) => re.test(v));
-}
-
-// showValues=false keeps names, Railway references (${{Postgres.DATABASE_URL}}) and plain settings; hides the rest.
-export function maskVars(vars, showValues) {
-  const out = {};
-  for (const [k, v] of Object.entries(vars || {})) {
-    if (k.startsWith('RAILWAY_')) continue; // injected by Railway itself
-    out[k] = showValues || refSafe(v) || plainSafe(k, v) ? v : '••••';
-  }
-  return out;
-}
+const SKIP = /^RAILWAY_/;
 
 export async function inventory(projectId, { environment, showValues = false } = {}) {
   if (!projectId) {
@@ -161,7 +108,7 @@ export async function inventory(projectId, { environment, showValues = false } =
 
   const result = {
     exportedAt: new Date().toISOString(),
-    project: { id: p.id, name: p.name, description: p.description, workspace: p.workspace?.name || null, createdAt: p.createdAt, updatedAt: p.updatedAt },
+    project: { id: p.id, name: p.name, description: p.description, workspace: p.workspace?.name || null, createdAt: p.createdAt, updatedAt: p.updatedAt, baseEnvironmentId: p.baseEnvironmentId || null },
     valuesShown: showValues,
     environments: [],
   };
@@ -174,21 +121,21 @@ export async function inventory(projectId, { environment, showValues = false } =
       const regions = Object.entries(mr).map(([r, x]) => ({ region: r, replicas: x?.numReplicas ?? 1 }));
       return { regions, replicas: regions.reduce((a, r) => a + r.replicas, 0) || null };
     };
-    const shared = maskVars(await gql(Q_VARIABLES, { projectId: p.id, environmentId: env.id }).then((d) => d.variables).catch(() => ({})), showValues);
+    const shared = maskVars(await gql(Q_VARIABLES, { projectId: p.id, environmentId: env.id }).then((d) => d.variables).catch(() => ({})), showValues, { skip: SKIP });
     const svcs = [];
     for (const i of edges(env.serviceInstances)) {
       const [vars, tcp] = await Promise.all([
         gql(Q_VARIABLES, { projectId: p.id, environmentId: env.id, serviceId: i.serviceId }).then((d) => d.variables).catch(() => ({})),
         gql(Q_TCP, { environmentId: env.id, serviceId: i.serviceId }).then((d) => d.tcpProxies).catch(() => []),
       ]);
-      const c = classify(i);
+      const c = classify({ image: i.source?.image, cronSchedule: i.cronSchedule, repo: i.source?.repo });
       const pl = placement(i.serviceId);
       svcs.push({
         id: i.serviceId,
         name: i.serviceName,
         kind: c.kind,
         suggestedImage: c.image || null,
-        source: { repo: i.source?.repo || null, image: i.source?.image || null, rootDirectory: i.rootDirectory || null, dockerfilePath: i.dockerfilePath || null, configFile: i.railwayConfigFile || null },
+        source: { repo: i.source?.repo || null, branch: (services[i.serviceId]?.repoTriggers?.edges || []).map((e) => e.node).find((t) => t.environmentId === env.id)?.branch || null, image: i.source?.image || null, rootDirectory: i.rootDirectory || null, dockerfilePath: i.dockerfilePath || null, configFile: i.railwayConfigFile || null },
         build: { builder: i.builder, buildCommand: i.buildCommand || null },
         run: {
           startCommand: i.startCommand || null, preDeployCommand: i.preDeployCommand || null,
@@ -200,12 +147,12 @@ export async function inventory(projectId, { environment, showValues = false } =
         status: i.latestDeployment?.status || 'NEVER_DEPLOYED',
         lastDeployAt: i.latestDeployment?.createdAt || null,
         domains: {
-          railway: i.domains.serviceDomains.map((d) => ({ domain: d.domain, port: d.targetPort })),
+          platform: i.domains.serviceDomains.map((d) => ({ domain: d.domain, port: d.targetPort })),
           custom: i.domains.customDomains.map((d) => ({ domain: d.domain, port: d.targetPort })),
-          tcp: tcp.map((t) => ({ host: `${t.domain}:${t.proxyPort}`, appPort: t.applicationPort })),
+          tcp: tcp.map((t) => ({ id: t.id, host: `${t.domain}:${t.proxyPort}`, appPort: t.applicationPort })),
         },
         volumes: vols.filter((v) => v.serviceId === i.serviceId).map((v) => ({ name: v.volume.name, mountPath: v.mountPath, sizeMB: v.sizeMB, usedMB: Math.round(v.currentSizeMB) })),
-        variables: maskVars(vars, showValues),
+        variables: maskVars(vars, showValues, { skip: SKIP }),
         fromTemplate: !!services[i.serviceId]?.templateServiceId,
       });
     }
@@ -219,147 +166,89 @@ export async function inventory(projectId, { environment, showValues = false } =
   return result;
 }
 
-// ---------------------------------------------------------------- Markdown
-
-const KIND_TEXT = {
-  postgres: 'PostgreSQL database', mysql: 'MySQL database', mariadb: 'MariaDB database', redis: 'Redis', mongodb: 'MongoDB',
-  minio: 'MinIO object storage', clickhouse: 'ClickHouse', cron: 'Cron job', 'app-from-repo': 'App built from Git',
-  'app-from-image': 'App from a Docker image', 'app-local-upload': 'App deployed with `railway up`',
-};
-const MOVE_HINT = {
-  postgres: 'Managed PostgreSQL at the new host, or the same image on a VM. Copy with `pg_dump -Fc` / `pg_restore`.',
-  mysql: 'Managed MySQL, or the image on a VM. Copy with `mysqldump --single-transaction`.',
-  mariadb: 'Managed MariaDB/MySQL or the image. Copy with `mariadb-dump`.',
-  redis: 'Managed Redis/Valkey or the image. Copy the RDB file, or start empty if it is only a cache.',
-  mongodb: 'The image on a VM, or a managed MongoDB. Copy with `mongodump` / `mongorestore`.',
-  minio: 'S3-compatible object storage at the new host. Copy with `rclone sync`.',
-  clickhouse: 'The image on a VM. Copy with `BACKUP ... TO` or `clickhouse-backup`.',
-  cron: 'A scheduled container: Kubernetes CronJob, systemd timer, or cron on the host.',
-  'app-from-repo': 'Build the same repo into an image (Railpack/Nixpacks output, or add a Dockerfile) and run it as a container.',
-  'app-from-image': 'Run the same image.',
-  'app-local-upload': 'Code lives on someone\'s machine, not in Git. Find it before the move.',
-};
-
-const esc = (s) => String(s ?? '').replace(/\|/g, '\\|');
-
-export function toMarkdown(inv) {
-  const L = [];
+// ---------------------------------------------------------------- Terraform
+// terraform-community-providers/railway. Service settings in Railway's provider are per service (they
+// apply to the base environment); variables, domains and TCP proxies are per environment.
+export function terraform(inv) {
+  const R = [];
+  const notes = [];
   const p = inv.project;
-  L.push(`# Railway project: ${p.name}`, '');
-  if (p.description) L.push(p.description, '');
-  L.push(`Workspace: ${p.workspace || 'n/a'} · Exported ${inv.exportedAt.slice(0, 16).replace('T', ' ')} UTC · Variable values ${inv.valuesShown ? '**shown**' : 'hidden'}`, '');
-  for (const env of inv.environments) {
-    const s = env.services;
-    const diskMB = s.flatMap((x) => x.volumes).reduce((a, v) => a + (v.usedMB || 0), 0) + env.buckets.reduce((a, b) => a + (b.sizeMB || 0), 0);
-    L.push(`## Environment: ${env.name}`, '');
-    L.push(`${s.length} service${s.length === 1 ? '' : 's'}, ${s.filter((x) => x.volumes.length).length} with volumes, ${env.buckets.length} bucket${env.buckets.length === 1 ? '' : 's'}, about ${diskMB >= 1024 ? (diskMB / 1024).toFixed(1) + ' GB' : diskMB + ' MB'} of data to copy.`, '');
-    L.push('| Service | What it is | Source | Status | Public address | Data |', '|---|---|---|---|---|---|');
-    for (const x of s) {
-      const src = x.source.repo ? `${x.source.repo}${x.source.rootDirectory ? '/' + x.source.rootDirectory : ''}` : x.source.image || 'local upload';
-      const addr = [...x.domains.custom.map((d) => d.domain), ...x.domains.railway.map((d) => d.domain), ...x.domains.tcp.map((t) => t.host + ' (TCP)')].join('<br>') || 'private only';
-      const data = x.volumes.map((v) => `${v.mountPath}: ${v.usedMB} of ${v.sizeMB} MB`).join('<br>') || '-';
-      L.push(`| ${esc(x.name)} | ${KIND_TEXT[x.kind]} | ${esc(src)} | ${x.status} | ${esc(addr)} | ${esc(data)} |`);
+  const projectName = tfName(p.name);
+  R.push({ type: 'railway_project', name: p.name, importId: p.id, comment: `Workspace: ${p.workspace || 'n/a'}`, body: { name: p.name, description: p.description || undefined } });
+  const base = inv.environments.find((e) => e.id === p.baseEnvironmentId) || inv.environments.find((e) => e.name === 'production') || inv.environments[0];
+  const envRef = (e) => (e === base ? ref(`railway_project.${projectName}.default_environment.id`) : ref(`railway_environment.${tfName(e.name)}.id`));
+  for (const e of inv.environments) {
+    if (e !== base) R.push({ type: 'railway_environment', name: e.name, importId: `${p.id}:${e.name}`, body: { name: e.name, project_id: ref(`railway_project.${projectName}.id`) } });
+  }
+  const svcName = (s) => tfName(s.name);
+  for (const s of base.services) {
+    const vol = s.volumes[0];
+    if (s.source.repo && !s.source.branch) notes.push(`${s.name}: deploy branch not found, set to "main"; check it.`);
+    if (s.volumes.length > 1) notes.push(`${s.name}: only the first volume fits the provider's single volume attribute.`);
+    const regions = s.run.region ? s.run.region.split(', ').map((r) => ({ region: r, num_replicas: s.run.replicas || 1 })) : undefined;
+    if (regions && regions.length > 1) notes.push(`${s.name}: runs in several regions; replica counts per region are approximate.`);
+    R.push({
+      type: 'railway_service', name: s.name, importId: s.id,
+      comment: `${s.kind}${s.run.cronSchedule ? `, cron ${s.run.cronSchedule}` : ''}`,
+      body: {
+        name: s.name,
+        project_id: ref(`railway_project.${projectName}.id`),
+        source_image: s.source.image || undefined,
+        source_repo: s.source.repo || undefined,
+        root_directory: s.source.rootDirectory || undefined,
+        dockerfile_path: s.source.dockerfilePath || undefined,
+        config_path: s.source.configFile || undefined,
+        build_command: s.build.buildCommand || undefined,
+        start_command: s.run.startCommand || undefined,
+        predeploy_command: s.run.preDeployCommand ? [].concat(s.run.preDeployCommand).join(' && ') : undefined,
+        cron_schedule: s.run.cronSchedule || undefined,
+        healthcheck_path: s.run.healthcheckPath || undefined,
+        restart_policy_type: s.run.restart || undefined,
+        restart_policy_max_retries: s.run.restartMaxRetries ?? undefined,
+        regions,
+        source_repo_branch: s.source.repo ? s.source.branch || 'main' : undefined,
+        volume: vol ? { name: vol.name, mount_path: vol.mountPath } : undefined,
+      },
+    });
+  }
+  for (const e of inv.environments) {
+    const envName = e === base ? '' : `_${tfName(e.name)}`;
+    for (const [k, v] of Object.entries(e.sharedVariables || {})) {
+      R.push({ type: 'railway_shared_variable', name: `shared${envName}_${k}`, importId: `${p.id}:${e.name}:${k}`,
+        body: { name: k, value: v === HIDDEN || inv.valuesShown ? secret(tfName(`shared${envName}_${k}`), v === HIDDEN ? '' : v) : v, project_id: ref(`railway_project.${projectName}.id`), environment_id: envRef(e) } });
     }
-    L.push('');
-    for (const x of s) {
-      L.push(`### ${x.name}`, '');
-      L.push(`- **Moving it:** ${MOVE_HINT[x.kind]}`);
-      if (x.build.buildCommand) L.push(`- Build: \`${x.build.buildCommand}\` (${x.build.builder})`); else if (x.source.repo) L.push(`- Builder: ${x.build.builder}${x.source.dockerfilePath ? `, Dockerfile ${x.source.dockerfilePath}` : ''}`);
-      if (x.run.startCommand) L.push(`- Start: \`${x.run.startCommand}\``);
-      if (x.run.preDeployCommand) L.push(`- Before each deploy: \`${[].concat(x.run.preDeployCommand).join(' && ')}\``);
-      if (x.run.cronSchedule) L.push(`- Schedule: \`${x.run.cronSchedule}\` (UTC)`);
-      L.push(`- Replicas: ${x.run.replicas}${x.run.region ? `, region ${x.run.region}` : ''}${x.run.sleepWhenIdle ? ', sleeps when idle' : ''}`);
-      if (x.run.healthcheckPath) L.push(`- Health check: \`${x.run.healthcheckPath}\``);
-      if (x.domains.custom.length) L.push(`- DNS to change: ${x.domains.custom.map((d) => d.domain).join(', ')}`);
-      const vars = Object.entries(x.variables);
-      if (vars.length) {
-        L.push(`- Variables (${vars.length}):`, '', '  | Name | Value |', '  |---|---|');
-        for (const [k, v] of vars) L.push(`  | \`${k}\` | ${v === '••••' ? 'hidden' : '`' + esc(v) + '`'} |`);
+    for (const s of e.services) {
+      const sid = ref(`railway_service.${svcName(s)}.id`);
+      if (!base.services.some((b) => b.id === s.id)) { notes.push(`${s.name} exists only in ${e.name}; its service settings are not exported.`); continue; }
+      for (const [k, v] of Object.entries(s.variables)) {
+        const secretValue = v === HIDDEN || (inv.valuesShown && !v.includes('${{') && !/^\d{1,6}$/.test(v));
+        R.push({ type: 'railway_variable', name: `${s.name}${envName}_${k}`, importId: `${s.id}:${e.name}:${k}`,
+          body: { name: k, value: secretValue ? secret(tfName(`${s.name}${envName}_${k}`), v === HIDDEN ? '' : v) : v, service_id: sid, environment_id: envRef(e) } });
       }
-      L.push('');
+      for (const d of s.domains.platform || []) {
+        R.push({ type: 'railway_service_domain', name: `${s.name}${envName}_domain`, importId: `${s.id}:${e.name}:${d.domain}`,
+          body: { subdomain: d.domain.replace(/\.up\.railway\.app$/, ''), target_port: d.port ?? undefined, service_id: sid, environment_id: envRef(e) } });
+      }
+      for (const d of s.domains.custom) {
+        R.push({ type: 'railway_custom_domain', name: `${s.name}${envName}_${d.domain}`, importId: `${s.id}:${e.name}:${d.domain}`,
+          comment: 'DNS stays wherever it is hosted today.', body: { domain: d.domain, target_port: d.port ?? undefined, service_id: sid, environment_id: envRef(e) } });
+      }
+      for (const t of s.domains.tcp) {
+        R.push({ type: 'railway_tcp_proxy', name: `${s.name}${envName}_tcp_${t.appPort}`, importId: t.id ? `${s.id}:${e.id}:${t.id}` : null,
+          body: { application_port: t.appPort, service_id: sid, environment_id: envRef(e) } });
+      }
     }
-    if (env.buckets.length) {
-      L.push('### Buckets', '', '| Bucket | Objects | Size |', '|---|---|---|');
-      for (const b of env.buckets) L.push(b.note ? `| ${esc(b.name)} | - | ${b.note} |` : `| ${esc(b.name)} | ${b.objects} | ${b.sizeMB} MB |`);
-      L.push('', 'Copy with `rclone sync` to any S3-compatible storage.', '');
-    }
-    const sv = Object.keys(env.sharedVariables);
-    if (sv.length) L.push(`### Shared variables`, '', sv.map((k) => `\`${k}\``).join(', '), '');
+    if (e.buckets?.length) notes.push(`Buckets (${e.buckets.map((b) => b.name).join(', ')}) have no resource in the Railway provider yet.`);
   }
-  L.push('---', 'Values that look like `${{Service.NAME}}` are Railway references: on the new host they become the other service\'s hostname, port or password.');
-  return L.join('\n');
+  return {
+    provider: { name: 'railway', source: 'terraform-community-providers/railway', version: '~> 0.6', tokenEnv: 'RAILWAY_TOKEN', config: {} },
+    resources: R,
+    notes: [...new Set(notes)],
+  };
 }
 
-// ---------------------------------------------------------------- docker-compose draft
-
-const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'svc';
-
-// Railway references are resolved the way Railway does it:
-//   ${{Svc.RAILWAY_PRIVATE_DOMAIN}} / ${{RAILWAY_PRIVATE_DOMAIN}} -> the compose service name
-//   ${{Svc.KEY}}  -> Svc's own value for KEY, resolved again in Svc's context
-//   ${{shared.KEY}} -> shared variable
-// A hidden (secret) value becomes ${ENV_NAME}, collected for .env.example.
-function makeResolver(env, names) {
-  const bySvc = Object.fromEntries(env.services.map((s) => [s.name, s.variables]));
-  const hiddenCount = {};
-  for (const s of env.services) for (const [k, v] of Object.entries(s.variables)) if (v === '••••') hiddenCount[k] = (hiddenCount[k] || 0) + 1;
-  const envName = (svc, key) => (hiddenCount[key] > 1 && svc ? `${names[svc].toUpperCase().replace(/-/g, '_')}_${key}` : key);
-  const dotenv = new Set();
-  const resolve = (value, svc, depth = 0) => String(value).replace(/\$\{\{\s*([^}]+?)\s*\}\}/g, (m, ref) => {
-    const dot = ref.indexOf('.');
-    let owner = dot > 0 ? ref.slice(0, dot) : svc;
-    const key = dot > 0 ? ref.slice(dot + 1) : ref;
-    if (owner === 'shared') {
-      const v = env.sharedVariables[key];
-      if (v !== undefined && v !== '••••' && depth < 5) return resolve(v, svc, depth + 1);
-      dotenv.add(key); return '${' + key + '}';
-    }
-    if (key === 'RAILWAY_PRIVATE_DOMAIN') return names[owner] || owner;
-    if (key === 'RAILWAY_TCP_PROXY_DOMAIN' || key === 'RAILWAY_PUBLIC_DOMAIN') { dotenv.add(key); return '${' + key + '}'; }
-    const v = bySvc[owner]?.[key];
-    if (v !== undefined && v !== '••••' && depth < 5) return resolve(v, owner, depth + 1);
-    const n = v === '••••' ? envName(owner, key) : key;
-    dotenv.add(n); return '${' + n + '}';
-  });
-  return { resolve, envName, dotenv };
-}
-
-export function toCompose(inv, envName) {
-  const env = envName ? inv.environments.find((e) => e.name === envName) : inv.environments.find((e) => e.name === 'production') || inv.environments[0];
-  if (!env) throw new Error('No environment to export');
-  const names = Object.fromEntries(env.services.map((s) => [s.name, slug(s.name)]));
-  const services = {};
-  const volumes = {};
-  const { resolve, envName: secretName, dotenv } = makeResolver(env, names);
-  for (const s of env.services) {
-    const c = { };
-    if (s.suggestedImage) c.image = s.suggestedImage;
-    else if (s.source.image) c.image = s.source.image;
-    else if (s.source.repo) c.build = { context: `./${slug(s.name)}`, ...(s.source.dockerfilePath ? { dockerfile: s.source.dockerfilePath } : {}) };
-    else c.build = { context: `./${slug(s.name)}` };
-    if (s.run.startCommand && !s.suggestedImage) c.command = s.run.startCommand;
-    const envs = {};
-    for (const [k, v] of Object.entries(s.variables)) {
-      if (v === '••••') { const n = secretName(s.name, k); envs[k] = '${' + n + '}'; dotenv.add(n); }
-      else envs[k] = resolve(v, s.name);
-    }
-    if (Object.keys(envs).length) c.environment = envs;
-    const pub = [...s.domains.railway, ...s.domains.custom].map((d) => d.port).filter(Boolean);
-    if (pub.length) c.ports = [...new Set(pub)].map((p) => `${p}:${p}`);
-    if (s.volumes.length) {
-      c.volumes = s.volumes.map((v) => { const n = slug(v.name || s.name + '-data'); volumes[n] = {}; return `${n}:${v.mountPath}`; });
-    }
-    if (s.run.replicas > 1) c.deploy = { replicas: s.run.replicas };
-    c.restart = s.kind === 'cron' ? Object.assign(new YAML.Scalar('no'), { type: 'QUOTE_DOUBLE' }) : 'unless-stopped';
-    services[names[s.name]] = c;
-  }
-  const head = [
-    `# Draft generated by railway-export from Railway project "${inv.project.name}", environment "${env.name}".`,
-    '# Review before use: build contexts, ports and database passwords need your input.',
-    '# Cron jobs (restart: no) need a scheduler on the new host; see inventory.md.',
-    '',
-  ].join('\n');
-  const doc = { services };
-  if (Object.keys(volumes).length) doc.volumes = volumes;
-  return { compose: head + YAML.stringify(doc), envExample: [...dotenv].sort().map((k) => `${k}=`).join('\n') + '\n' };
-}
+export default {
+  platform: 'railway', title: 'Railway', tool: 'railway-export', version: VERSION,
+  auth: 'RAILWAY_API_TOKEN (account or workspace token, railway.com/account/tokens), RAILWAY_TOKEN (project token), or `railway login`.',
+  listProjects, inventory, terraform,
+};
