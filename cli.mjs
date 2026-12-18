@@ -10,6 +10,7 @@ Usage:
   railway-export projects
   railway-export export <projectId> [--env production] [--out ./railway-export-out] [--show-values]
   railway-export show <projectId> [--env production] [--json]
+  railway-export mcp            start the MCP server on stdio
 
 Auth (first one found): RAILWAY_API_TOKEN (account/workspace token), RAILWAY_TOKEN (project token),
 or the login saved by \`railway login\`.
@@ -26,6 +27,8 @@ const [cmd, projectId] = positional;
 try {
   if (!cmd || flag('--help') || flag('-h')) {
     console.log(HELP);
+  } else if (cmd === 'mcp') {
+    await import('./mcp.mjs');
   } else if (cmd === 'projects') {
     const ps = await listProjects();
     if (!ps.length) console.log('No projects visible to this token.');

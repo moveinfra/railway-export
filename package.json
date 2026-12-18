@@ -40,5 +40,14 @@
   ],
   "engines": {
     "node": ">=20"
+  },
+  "mcpName": "io.github.moveinfra/railway-export",
+  "homepage": "https://github.com/moveinfra/railway-export#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/moveinfra/railway-export.git"
+  },
+  "bugs": {
+    "url": "https://github.com/moveinfra/railway-export/issues"
   }
 }

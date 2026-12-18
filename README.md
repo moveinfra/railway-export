@@ -19,12 +19,10 @@ Built by [MoveInfra](https://moveinfra.eu), where we move companies off US cloud
 Node 20 or newer.
 
 ```sh
-git clone https://github.com/moveinfra/railway-export && cd railway-export && npm install
-
-export RAILWAY_API_TOKEN=...          # railway.com/account/tokens (account or workspace token)
-node cli.mjs projects                 # ids and names
-node cli.mjs export <projectId>       # writes ./railway-export-<name>/
-node cli.mjs show <projectId>         # inventory to stdout (--json for JSON)
+export RAILWAY_API_TOKEN=...               # railway.com/account/tokens (account or workspace token)
+npx railway-export projects                # ids and names
+npx railway-export export <projectId>      # writes ./railway-export-<name>/
+npx railway-export show <projectId>        # inventory to stdout (--json for JSON)
 ```
 
 Options: `--env production` for one environment (default: all, PR environments skipped), `--out <dir>`, `--show-values`.
@@ -40,7 +38,21 @@ Token lookup, first found wins:
 ## MCP server
 
 ```sh
-claude mcp add -s user railway-export -e RAILWAY_API_TOKEN=... -- node /path/to/railway-export/mcp.mjs
+claude mcp add -s user railway-export -e RAILWAY_API_TOKEN=... -- npx -y railway-export mcp
+```
+
+Claude Desktop, Cursor and other clients:
+
+```json
+{
+  "mcpServers": {
+    "railway-export": {
+      "command": "npx",
+      "args": ["-y", "railway-export", "mcp"],
+      "env": { "RAILWAY_API_TOKEN": "..." }
+    }
+  }
+}
 ```
 
 | Tool | What it does |
