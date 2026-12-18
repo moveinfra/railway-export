@@ -15,7 +15,7 @@ try {
   const md = readFileSync(out + 'inventory.md', 'utf8');
   const json = readFileSync(out + 'inventory.json', 'utf8');
   const compose = readFileSync(out + 'docker-compose.yml', 'utf8');
-  for (const secret of ['sk_live_51H', 'hunter2', 'abcdefghijklmnopqrstuv', 'abcdef0123456789']) {
+  for (const secret of ['FAKE0stripe0key', 'hunter2', 'abcdefghijklmnopqrstuv', 'abcdef0123456789']) {
     for (const [n, f] of [['md', md], ['json', json], ['compose', compose]]) assert.ok(!f.includes(secret), `${secret} leaked into ${n}`);
   }
   assert.match(md, /PostgreSQL database/);
@@ -32,7 +32,7 @@ try {
   for (const k of ['REDIS_PASSWORD', 'POSTGRES_PASSWORD', 'PGDATABASE']) assert.match(dotenv, new RegExp('^' + k + '=', 'm'));
   assert.match(readFileSync(out + '.env.example', 'utf8'), /STRIPE_SECRET_KEY=/);
   await run('export', 'p1', '--out', out + 'withvalues', '--show-values');
-  assert.ok(readFileSync(out + 'withvalues/inventory.json', 'utf8').includes('sk_live_51H'), '--show-values should include values');
+  assert.ok(readFileSync(out + 'withvalues/inventory.json', 'utf8').includes('FAKE0stripe0key'), '--show-values should include values');
   console.log('all checks passed');
 } finally {
   srv.close();

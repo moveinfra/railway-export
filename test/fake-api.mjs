@@ -19,7 +19,7 @@ const project = {
   ]),
 };
 const vars = {
-  's-web': { DATABASE_URL: '${{Postgres.DATABASE_URL}}', REDIS_URL: 'redis://default:${{Redis.REDIS_PASSWORD}}@${{Redis.RAILWAY_PRIVATE_DOMAIN}}:6379', STRIPE_SECRET_KEY: 'sk_live_51Habcdefghijklmnop', PORT: '8080', RAILWAY_SERVICE_NAME: 'web' },
+  's-web': { DATABASE_URL: '${{Postgres.DATABASE_URL}}', REDIS_URL: 'redis://default:${{Redis.REDIS_PASSWORD}}@${{Redis.RAILWAY_PRIVATE_DOMAIN}}:6379', STRIPE_SECRET_KEY: 'FAKE0stripe0key0for0tests0only', PORT: '8080', RAILWAY_SERVICE_NAME: 'web' },
   's-pg': { POSTGRES_PASSWORD: 'hunter2hunter2hunter2', POSTGRES_USER: 'postgres', DATABASE_URL: 'postgresql://${{POSTGRES_USER}}:${{POSTGRES_PASSWORD}}@${{RAILWAY_PRIVATE_DOMAIN}}:5432/${{PGDATABASE}}' },
   's-redis': { REDIS_PASSWORD: 'abcdefghijklmnopqrstuv' },
   's-cron': { DATABASE_URL: '${{Postgres.DATABASE_URL}}' },
