@@ -66,6 +66,8 @@ export const Q_PROJECT = `query project($id: String!) {
 export const Q_VARIABLES = `query vars($projectId: String!, $environmentId: String!, $serviceId: String) {
   variables(projectId: $projectId, environmentId: $environmentId, serviceId: $serviceId, unrendered: true)
 }`;
+// Newer Railway projects keep region and replica counts only in the environment config.
+export const Q_ENV_CONFIG = `query envConfig($id: String!) { environment(id: $id) { config } }`;
 export const Q_TCP = `query tcp($environmentId: String!, $serviceId: String!) {
   tcpProxies(environmentId: $environmentId, serviceId: $serviceId) { domain proxyPort applicationPort }
 }`;
@@ -117,12 +119,27 @@ function refSafe(v) {
   return !/[A-Za-z0-9_\-+/=]{12,}/.test(literal);
 }
 
-// showValues=false keeps names and Railway references (${{Postgres.DATABASE_URL}}), hides literal values.
+// Plain settings are shown so the inventory is useful (PORT=80, NODE_ENV=production, PGDATA=/var/lib/...).
+// Allowlist, not blocklist: a value is shown only when it has a shape no credential has, and the name
+// does not sound secret. Everything else, including short words that could be a password, stays hidden.
+const SECRET_NAME = /PASS|PWD|\bPW|PIN|SECRET|TOKEN|KEY|PRIVATE|CREDENTIAL|AUTH|SALT|SIGNING|COOKIE|SESSION|DSN|CERT|PEM/i;
+const PLAIN_VALUE = [
+  /^\d{1,6}$/,                                                     // ports, counts, sizes
+  /^(true|false|yes|no|on|off|enabled|disabled|0|1)$/i,
+  /^(production|prod|development|dev|staging|stage|test|testing|preview|local|debug|info|warn|warning|error|trace|fatal|silent|verbose)$/i,
+  /^\/[\w./-]{0,120}$/,                                            // absolute paths
+  /^[\d.]+(ms|s|m|h|d|mb|gb|kb|k|M|G)?$/,                          // durations, sizes, versions
+];
+function plainSafe(k, v) {
+  return typeof v === 'string' && !SECRET_NAME.test(k) && PLAIN_VALUE.some((re) => re.test(v));
+}
+
+// showValues=false keeps names, Railway references (${{Postgres.DATABASE_URL}}) and plain settings; hides the rest.
 export function maskVars(vars, showValues) {
   const out = {};
   for (const [k, v] of Object.entries(vars || {})) {
     if (k.startsWith('RAILWAY_')) continue; // injected by Railway itself
-    out[k] = showValues || refSafe(v) ? v : '••••';
+    out[k] = showValues || refSafe(v) || plainSafe(k, v) ? v : '••••';
   }
   return out;
 }
@@ -151,6 +168,12 @@ export async function inventory(projectId, { environment, showValues = false } =
 
   for (const env of envs) {
     const vols = edges(env.volumeInstances);
+    const cfg = await gql(Q_ENV_CONFIG, { id: env.id }).then((d) => d.environment.config || {}).catch(() => ({}));
+    const placement = (sid) => {
+      const mr = cfg.services?.[sid]?.deploy?.multiRegionConfig || {};
+      const regions = Object.entries(mr).map(([r, x]) => ({ region: r, replicas: x?.numReplicas ?? 1 }));
+      return { regions, replicas: regions.reduce((a, r) => a + r.replicas, 0) || null };
+    };
     const shared = maskVars(await gql(Q_VARIABLES, { projectId: p.id, environmentId: env.id }).then((d) => d.variables).catch(() => ({})), showValues);
     const svcs = [];
     for (const i of edges(env.serviceInstances)) {
@@ -159,6 +182,7 @@ export async function inventory(projectId, { environment, showValues = false } =
         gql(Q_TCP, { environmentId: env.id, serviceId: i.serviceId }).then((d) => d.tcpProxies).catch(() => []),
       ]);
       const c = classify(i);
+      const pl = placement(i.serviceId);
       svcs.push({
         id: i.serviceId,
         name: i.serviceName,
@@ -168,7 +192,8 @@ export async function inventory(projectId, { environment, showValues = false } =
         build: { builder: i.builder, buildCommand: i.buildCommand || null },
         run: {
           startCommand: i.startCommand || null, preDeployCommand: i.preDeployCommand || null,
-          cronSchedule: i.cronSchedule || null, replicas: i.numReplicas ?? 1, region: i.region || null,
+          cronSchedule: i.cronSchedule || null, replicas: pl.replicas ?? i.numReplicas ?? 1,
+          region: pl.regions.map((r) => r.region).join(', ') || i.region || null,
           sleepWhenIdle: !!i.sleepApplication, healthcheckPath: i.healthcheckPath || null,
           restart: i.restartPolicyType, restartMaxRetries: i.restartPolicyMaxRetries,
         },
@@ -187,7 +212,7 @@ export async function inventory(projectId, { environment, showValues = false } =
     const bkt = [];
     for (const b of buckets) {
       const d = await gql(Q_BUCKET, { bucketId: b.id, environmentId: env.id }).then((x) => x.bucketInstanceDetails).catch(() => null);
-      if (d) bkt.push({ name: b.name, objects: Number(d.objectCount), sizeMB: Math.round(Number(d.sizeBytes) / 1048576) });
+      bkt.push(d ? { name: b.name, objects: Number(d.objectCount), sizeMB: Math.round(Number(d.sizeBytes) / 1048576) } : { name: b.name, objects: null, sizeMB: null, note: 'not deployed in this environment' });
     }
     result.environments.push({ id: env.id, name: env.name, sharedVariables: shared, services: svcs, buckets: bkt });
   }
@@ -225,7 +250,7 @@ export function toMarkdown(inv) {
   L.push(`Workspace: ${p.workspace || 'n/a'} · Exported ${inv.exportedAt.slice(0, 16).replace('T', ' ')} UTC · Variable values ${inv.valuesShown ? '**shown**' : 'hidden'}`, '');
   for (const env of inv.environments) {
     const s = env.services;
-    const diskMB = s.flatMap((x) => x.volumes).reduce((a, v) => a + (v.usedMB || 0), 0) + env.buckets.reduce((a, b) => a + b.sizeMB, 0);
+    const diskMB = s.flatMap((x) => x.volumes).reduce((a, v) => a + (v.usedMB || 0), 0) + env.buckets.reduce((a, b) => a + (b.sizeMB || 0), 0);
     L.push(`## Environment: ${env.name}`, '');
     L.push(`${s.length} service${s.length === 1 ? '' : 's'}, ${s.filter((x) => x.volumes.length).length} with volumes, ${env.buckets.length} bucket${env.buckets.length === 1 ? '' : 's'}, about ${diskMB >= 1024 ? (diskMB / 1024).toFixed(1) + ' GB' : diskMB + ' MB'} of data to copy.`, '');
     L.push('| Service | What it is | Source | Status | Public address | Data |', '|---|---|---|---|---|---|');
@@ -255,7 +280,7 @@ export function toMarkdown(inv) {
     }
     if (env.buckets.length) {
       L.push('### Buckets', '', '| Bucket | Objects | Size |', '|---|---|---|');
-      for (const b of env.buckets) L.push(`| ${esc(b.name)} | ${b.objects} | ${b.sizeMB} MB |`);
+      for (const b of env.buckets) L.push(b.note ? `| ${esc(b.name)} | - | ${b.note} |` : `| ${esc(b.name)} | ${b.objects} | ${b.sizeMB} MB |`);
       L.push('', 'Copy with `rclone sync` to any S3-compatible storage.', '');
     }
     const sv = Object.keys(env.sharedVariables);

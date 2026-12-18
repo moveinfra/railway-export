@@ -18,6 +18,9 @@ try {
   for (const secret of ['FAKE0stripe0key', 'hunter2', 'abcdefghijklmnopqrstuv', 'abcdef0123456789']) {
     for (const [n, f] of [['md', md], ['json', json], ['compose', compose]]) assert.ok(!f.includes(secret), `${secret} leaked into ${n}`);
   }
+  assert.ok(!/hunter2/.test(md + json + compose), 'short password under a plain name leaked');
+  assert.match(md, /`NODE_ENV` \| `production`/);
+  assert.match(md, /`PORT` \| `8080`/);
   assert.match(md, /PostgreSQL database/);
   assert.match(md, /api\.acme\.shop/);
   assert.match(md, /1835 of 5000 MB/);

@@ -10,7 +10,7 @@ It also runs as an MCP server, so Claude or another agent can read a Railway pro
 
 **Read-only.** It only sends GraphQL queries. Nothing on Railway is created, changed, redeployed or deleted.
 
-**Secrets stay hidden by default.** Variable names and Railway references are kept; literal values (passwords, API keys) become `••••` and end up as empty entries in `.env.example`. Use `--show-values` in the CLI if you want them in the files. The MCP server never returns values.
+**Secrets stay hidden by default.** Variable names and Railway references are kept. Plain settings are shown when the value has a shape no credential has (a port number, `true`, `production`, a file path) and the name doesn't sound secret. Everything else becomes `••••` and ends up as an empty entry in `.env.example`. Use `--show-values` in the CLI if you want them in the files. The MCP server never returns values.
 
 Built by [MoveInfra](https://moveinfra.eu), where we move companies off US clouds to EU ones. Not affiliated with Railway.
 
@@ -70,6 +70,14 @@ npm test
 ```
 
 Checks every query against Railway's live schema (no token needed for that), runs the CLI and MCP server against a fake API with a sample project, and fails if a secret from the sample shows up in any output.
+
+Against a real account:
+
+```sh
+RAILWAY_API_TOKEN=... node test/live.mjs
+```
+
+Creates a small project (Postgres with a volume and TCP proxy, Redis, a web app with a domain, a cron job, a bucket), waits for the deploys, exports it, checks every part and that no generated secret appears in the output, then deletes that project. It costs a few cents of Railway credit; on the free plan, run it with no other projects in the account. Last passed 2026-12-18.
 
 ## License
 
