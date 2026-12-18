@@ -1,5 +1,7 @@
 # railway-export
 
+[![npm](https://img.shields.io/npm/v/railway-export)](https://www.npmjs.com/package/railway-export) [![test](https://github.com/moveinfra/railway-export/actions/workflows/test.yml/badge.svg)](https://github.com/moveinfra/railway-export/actions/workflows/test.yml)
+
 Read a [Railway](https://railway.com) project and write down what is in it, in a form a person can read and another host can use:
 
 - `inventory.md`: every service, what it is (app from Git, Postgres, Redis, cron job...), where its code comes from, build and start commands, public addresses, custom domains that need a DNS change, volumes with used size, buckets, and variable names
@@ -36,6 +38,8 @@ Token lookup, first found wins:
 | `~/.railway/config.json` after `railway login` | `Authorization: Bearer` |
 
 ## MCP server
+
+Listed in the [MCP registry](https://registry.modelcontextprotocol.io) as `io.github.moveinfra/railway-export`.
 
 ```sh
 claude mcp add -s user railway-export -e RAILWAY_API_TOKEN=... -- npx -y railway-export mcp
@@ -90,6 +94,10 @@ RAILWAY_API_TOKEN=... node test/live.mjs
 ```
 
 Creates a small project (Postgres with a volume and TCP proxy, Redis, a web app with a domain, a cron job, a bucket), waits for the deploys, exports it, checks every part and that no generated secret appears in the output, then deletes that project. It costs a few cents of Railway credit; on the free plan, run it with no other projects in the account. Last passed 2026-12-18.
+
+## Releasing
+
+Bump the version in `package.json`, `server.json` (twice) and `mcp.mjs`, then push a tag `vX.Y.Z`. The release workflow checks the versions match, runs the tests and publishes to npm (trusted publishing, no token) and the MCP registry.
 
 ## License
 
